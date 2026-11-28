@@ -1,7 +1,11 @@
-// Snake: Overdrive — первый этап логики змейки.
-// Движение и управление; столкновения и рост добавляются следующими этапами.
+// Snake: Overdrive — движение, управление, поедание еды, рост и очки.
 #include <SFML/Graphics.hpp>
+#include <algorithm>
 #include <deque>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
 
 constexpr unsigned int SCREEN_WIDTH = 900;
 constexpr unsigned int SCREEN_HEIGHT = 650;
@@ -28,8 +32,12 @@ private:
     Direction nextDir = Direction::Right;
     float moveTimer = 0.0f;
     float baseStepDelay = 0.14f;
+    int score = 0;
+    int eatenTotal = 0;
+    int pendingGrowth = 0;
+    std::mt19937 random{std::random_device{}()};
 
-    void step() {
+    void step(std::optional<GridPos>& food, const std::vector<GridPos>& obstacles) {
         dir = nextDir;
         GridPos head = body.front();
         switch (dir) {
@@ -42,7 +50,15 @@ private:
         head.x = (head.x + GRID_COLS) % GRID_COLS;
         head.y = (head.y + GRID_ROWS) % GRID_ROWS;
         body.push_front(head);
-        body.pop_back();
+
+        const bool ate = food && head == *food;
+        if (ate) eatFood();
+        if (pendingGrowth > 0) --pendingGrowth;
+        else body.pop_back();
+
+        // Выбираем новую еду после изменения тела: клетка нового сегмента
+        // уже занята, а ушедшая клетка хвоста снова может быть свободна.
+        if (ate) spawnFood(food, obstacles);
     }
 
 public:
@@ -55,6 +71,9 @@ public:
         dir = Direction::Right;
         nextDir = Direction::Right;
         moveTimer = 0.0f;
+        score = 0;
+        eatenTotal = 0;
+        pendingGrowth = 0;
     }
 
     void handleInput(const sf::Event& event) {
@@ -86,16 +105,51 @@ public:
         }
     }
 
-    void update(float dt) {
+    void update(float dt, std::optional<GridPos>& food,
+                const std::vector<GridPos>& obstacles = {}) {
         moveTimer += dt;
         while (moveTimer >= baseStepDelay) {
             moveTimer -= baseStepDelay;
-            step();
+            step(food, obstacles);
         }
+    }
+
+    void eatFood(int basePoints = 25, int growSegments = 1) {
+        score += std::max(0, basePoints);
+        pendingGrowth += std::max(0, growSegments);
+        ++eatenTotal;
+    }
+
+    bool occupies(GridPos cell) const {
+        return std::find(body.begin(), body.end(), cell) != body.end();
+    }
+
+    // Автономная генерация для прототипа игрока. При объединении модулей
+    // размещением еды будет управлять WorldWaveManager.
+    bool spawnFood(std::optional<GridPos>& food, const std::vector<GridPos>& obstacles = {}) {
+        std::vector<GridPos> freeCells;
+        for (int y = 0; y < GRID_ROWS; ++y) {
+            for (int x = 0; x < GRID_COLS; ++x) {
+                GridPos cell{x, y};
+                if (!occupies(cell) &&
+                    std::find(obstacles.begin(), obstacles.end(), cell) == obstacles.end()) {
+                    freeCells.push_back(cell);
+                }
+            }
+        }
+        if (freeCells.empty()) {
+            food.reset();
+            return false;
+        }
+        std::uniform_int_distribution<std::size_t> pick(0, freeCells.size() - 1);
+        food = freeCells[pick(random)];
+        return true;
     }
 
     const std::deque<GridPos>& getBody() const { return body; }
     int getLength() const { return static_cast<int>(body.size()); }
+    int getScore() const { return score; }
+    int getEatenTotal() const { return eatenTotal; }
 
     void draw(sf::RenderWindow& window) const {
         for (std::size_t i = 0; i < body.size(); ++i) {
@@ -116,6 +170,8 @@ int main() {
     window.setFramerateLimit(60);
     window.setKeyRepeatEnabled(false);
     SnakePlayer player;
+    std::optional<GridPos> food;
+    player.spawnFood(food);
     sf::Clock clock;
 
     while (window.isOpen()) {
@@ -127,10 +183,16 @@ int main() {
                 window.close();
             } else {
                 player.handleInput(event);
+                if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::R) {
+                    player.spawnFood(food);
+                }
             }
         }
         if (!window.isOpen()) break;
-        player.update(dt);
+        player.update(dt, food);
+        window.setTitle("Snake: Overdrive | Score: " + std::to_string(player.getScore()) +
+                        " | Length: " + std::to_string(player.getLength()) +
+                        " | WASD / Arrows | R: reset | Esc: exit");
         window.clear(sf::Color(18, 22, 31));
         // Временный фон для отдельной проверки прототипа игрока.
         sf::RectangleShape arena({static_cast<float>(GRID_COLS * CELL_SIZE),
@@ -140,6 +202,13 @@ int main() {
         arena.setOutlineThickness(2.0f);
         arena.setOutlineColor(sf::Color(74, 85, 104));
         window.draw(arena);
+        if (food) {
+            sf::CircleShape apple(CELL_SIZE / 2.0f - 2.0f);
+            apple.setPosition(GRID_OFFSET_X + food->x * CELL_SIZE + 2.0f,
+                              GRID_OFFSET_Y + food->y * CELL_SIZE + 2.0f);
+            apple.setFillColor(sf::Color(239, 68, 68));
+            window.draw(apple);
+        }
         player.draw(window);
         window.display();
     }
