@@ -1,6 +1,7 @@
-// Snake: Overdrive — поле, препятствия, еда и базовая смена волн.
+// Snake: Overdrive — поле, волны, враги и снаряды.
 #include <SFML/Graphics.hpp>
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <random>
@@ -27,6 +28,86 @@ sf::String toUtf8(const std::string& value) {
     return sf::String::fromUtf8(value.begin(), value.end());
 }
 
+struct Projectile {
+    float x, y;
+    float vx, vy;
+    sf::Color color;
+    bool active = true;
+};
+
+enum class EnemyType { Fast, Shooter, Heavy };
+
+struct Enemy {
+    EnemyType type;
+    GridPos pos;
+    GridPos dir;
+    float moveTimer = 0.0f;
+    float shootTimer = 0.0f;
+    int damage = 1;
+
+    Enemy(EnemyType enemyType, GridPos start) : type(enemyType), pos(start) {
+        dir = type == EnemyType::Heavy ? GridPos{0, 1} : GridPos{1, 0};
+        damage = type == EnemyType::Heavy ? 2 : 1;
+    }
+
+    int size() const { return type == EnemyType::Heavy ? 2 : 1; }
+
+    bool occupies(GridPos cell) const {
+        return cell.x >= pos.x && cell.x < pos.x + size() &&
+               cell.y >= pos.y && cell.y < pos.y + size();
+    }
+
+    void update(float dt, std::vector<Projectile>& projectiles,
+                const std::function<bool(GridPos, int)>& canMove) {
+        if (type == EnemyType::Shooter) {
+            shootTimer += dt;
+            while (shootTimer >= 2.5f) {
+                shootTimer -= 2.5f;
+                const float x = pos.x + 0.5f;
+                const float y = pos.y + 0.5f;
+                const sf::Color color(192, 132, 252);
+                projectiles.push_back({x, y, 7.0f, 0.0f, color});
+                projectiles.push_back({x, y, -7.0f, 0.0f, color});
+                projectiles.push_back({x, y, 0.0f, 7.0f, color});
+                projectiles.push_back({x, y, 0.0f, -7.0f, color});
+            }
+            return;
+        }
+        const float interval = type == EnemyType::Fast ? 0.18f : 0.65f;
+        moveTimer += dt;
+        while (moveTimer >= interval) {
+            moveTimer -= interval;
+            GridPos next{pos.x + dir.x, pos.y + dir.y};
+            if (!canMove(next, size())) {
+                dir.x = -dir.x;
+                dir.y = -dir.y;
+                next = {pos.x + dir.x, pos.y + dir.y};
+            }
+            if (canMove(next, size())) pos = next;
+        }
+    }
+
+    void draw(sf::RenderWindow& window) const {
+        if (type == EnemyType::Fast) {
+            sf::CircleShape triangle(CELL_SIZE / 2.0f - 2.0f, 3);
+            triangle.setPosition(GRID_OFFSET_X + pos.x * CELL_SIZE + 2.0f,
+                                 GRID_OFFSET_Y + pos.y * CELL_SIZE + 2.0f);
+            triangle.setFillColor(sf::Color(248, 113, 113));
+            window.draw(triangle);
+        } else {
+            const float width = size() * CELL_SIZE - 4.0f;
+            sf::RectangleShape shape({width, width});
+            shape.setPosition(GRID_OFFSET_X + pos.x * CELL_SIZE + 2.0f,
+                              GRID_OFFSET_Y + pos.y * CELL_SIZE + 2.0f);
+            shape.setFillColor(type == EnemyType::Shooter ? sf::Color(168, 85, 247)
+                                                         : sf::Color(234, 88, 12));
+            shape.setOutlineThickness(2.0f);
+            shape.setOutlineColor(sf::Color::White);
+            window.draw(shape);
+        }
+    }
+};
+
 class WorldWaveManager {
 private:
     int currentWave = 1;
@@ -34,10 +115,26 @@ private:
     bool victory = false;
     std::optional<GridPos> foodPos;
     std::vector<GridPos> staticWalls;
+    std::vector<Enemy> enemies;
+    std::vector<Projectile> projectiles;
     std::mt19937 random;
 
     bool contains(const std::vector<GridPos>& cells, GridPos cell) const {
         return std::find(cells.begin(), cells.end(), cell) != cells.end();
+    }
+
+    bool canMoveEnemy(GridPos pos, int size, std::size_t self) const {
+        for (int dy = 0; dy < size; ++dy) {
+            for (int dx = 0; dx < size; ++dx) {
+                GridPos cell{pos.x + dx, pos.y + dy};
+                if (!isInside(cell) || contains(staticWalls, cell) ||
+                    (foodPos && cell == *foodPos)) return false;
+                for (std::size_t i = 0; i < enemies.size(); ++i) {
+                    if (i != self && enemies[i].occupies(cell)) return false;
+                }
+            }
+        }
+        return true;
     }
 
 public:
@@ -50,19 +147,29 @@ public:
     }
 
     bool isOccupied(GridPos cell) const {
-        return !isInside(cell) || contains(staticWalls, cell);
+        if (!isInside(cell) || contains(staticWalls, cell)) return true;
+        for (const auto& enemy : enemies) if (enemy.occupies(cell)) return true;
+        return false;
     }
 
     // Проверяем все клетки: даже на заполненном поле нет бесконечного поиска
     // или возврата заранее занятой клетки после нескольких случайных попыток.
-    std::optional<GridPos> randomFreeCell(const std::vector<GridPos>& snakeBody) {
+    std::optional<GridPos> randomFreeCell(const std::vector<GridPos>& snakeBody, int size = 1) {
         std::vector<GridPos> freeCells;
-        for (int y = 0; y < GRID_ROWS; ++y) {
-            for (int x = 0; x < GRID_COLS; ++x) {
-                GridPos cell{x, y};
-                if (!isOccupied(cell) && !contains(snakeBody, cell)) {
-                    freeCells.push_back(cell);
+        if (size < 1 || size > GRID_COLS || size > GRID_ROWS) return std::nullopt;
+        for (int y = 0; y <= GRID_ROWS - size; ++y) {
+            for (int x = 0; x <= GRID_COLS - size; ++x) {
+                bool free = true;
+                for (int dy = 0; dy < size && free; ++dy) {
+                    for (int dx = 0; dx < size; ++dx) {
+                        GridPos cell{x + dx, y + dy};
+                        if (isOccupied(cell) || contains(snakeBody, cell)) {
+                            free = false;
+                            break;
+                        }
+                    }
                 }
+                if (free) freeCells.push_back({x, y});
             }
         }
         if (freeCells.empty()) return std::nullopt;
@@ -81,6 +188,8 @@ public:
         victory = false;
         foodPos.reset();
         staticWalls.clear();
+        enemies.clear();
+        projectiles.clear();
 
         // Стены появляются без повторов и не занимают переданное тело змейки.
         const int wallCount = currentWave * 2;
@@ -89,6 +198,16 @@ public:
             if (!cell) break;
             staticWalls.push_back(*cell);
         }
+        const auto spawnEnemies = [&](EnemyType type, int count) {
+            for (int i = 0; i < count; ++i) {
+                const auto pos = randomFreeCell(snakeBody, type == EnemyType::Heavy ? 2 : 1);
+                if (!pos) break;
+                enemies.emplace_back(type, *pos);
+            }
+        };
+        spawnEnemies(EnemyType::Fast, 1 + currentWave / 2);
+        spawnEnemies(EnemyType::Shooter, currentWave / 3);
+        spawnEnemies(EnemyType::Heavy, currentWave / 4);
         spawnFood(snakeBody);
     }
 
@@ -113,6 +232,30 @@ public:
     bool isVictory() const { return victory; }
     const std::vector<GridPos>& getWalls() const { return staticWalls; }
     const std::optional<GridPos>& getFoodPos() const { return foodPos; }
+    const std::vector<Enemy>& getEnemies() const { return enemies; }
+    const std::vector<Projectile>& getProjectiles() const { return projectiles; }
+
+    void update(float dt) {
+        if (victory || dt <= 0.0f) return;
+        // Небольшие шаги сохраняют порядок движения и выстрелов при задержке кадра.
+        while (dt > 0.0f) {
+            const float step = std::min(dt, 0.05f);
+            dt -= step;
+            for (std::size_t i = 0; i < enemies.size(); ++i) {
+                enemies[i].update(step, projectiles, [this, i](GridPos pos, int size) {
+                    return canMoveEnemy(pos, size, i);
+                });
+            }
+            for (auto& projectile : projectiles) {
+                projectile.x += projectile.vx * step;
+                projectile.y += projectile.vy * step;
+                if (projectile.x < 0.0f || projectile.x >= GRID_COLS ||
+                    projectile.y < 0.0f || projectile.y >= GRID_ROWS) projectile.active = false;
+            }
+            projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(),
+                [](const Projectile& p) { return !p.active; }), projectiles.end());
+        }
+    }
 
     void draw(sf::RenderWindow& window) const {
         sf::RectangleShape arena({static_cast<float>(GRID_COLS * CELL_SIZE),
@@ -153,6 +296,15 @@ public:
             food.setOutlineColor(sf::Color::White);
             window.draw(food);
         }
+        for (const auto& enemy : enemies) enemy.draw(window);
+        for (const auto& projectile : projectiles) {
+            sf::CircleShape bullet(5.0f);
+            bullet.setOrigin(5.0f, 5.0f);
+            bullet.setPosition(GRID_OFFSET_X + projectile.x * CELL_SIZE,
+                               GRID_OFFSET_Y + projectile.y * CELL_SIZE);
+            bullet.setFillColor(projectile.color);
+            window.draw(bullet);
+        }
     }
 };
 
@@ -182,8 +334,10 @@ int main() {
     const std::vector<GridPos> snakeBody = {{14, 9}, {13, 9}, {12, 9}};
     WorldWaveManager world;
     world.startWave(1, snakeBody);
+    sf::Clock clock;
 
     while (window.isOpen()) {
+        const float dt = clock.restart().asSeconds();
         sf::Event event;
         while (window.pollEvent(event)) {
             if (event.type == sf::Event::Closed) window.close();
@@ -197,6 +351,7 @@ int main() {
             }
         }
         if (!window.isOpen()) break;
+        world.update(dt);
         window.clear(sf::Color(18, 22, 31));
         world.draw(window);
 
@@ -210,7 +365,7 @@ int main() {
         const std::string status = world.isVictory()
             ? "Демонстрация завершена! R — начать сначала"
             : "Волна: " + std::to_string(world.getCurrentWave()) + " / 10   |   Осталось еды: " +
-              std::to_string(world.getFoodRemaining()) + "   |   Стен: " + std::to_string(world.getWalls().size());
+              std::to_string(world.getFoodRemaining()) + "   |   Врагов: " + std::to_string(world.getEnemies().size());
         sf::Text title(toUtf8(status), font, 21);
         title.setPosition(30.0f, 12.0f);
         window.draw(title);
