@@ -1,4 +1,29 @@
 # -DDZ_Snake
+
+## Запуск и сборка
+
+В готовом комплекте запустите `Snake-Overdrive.exe`. Библиотеки Microsoft Visual C++ из комплекта должны лежать рядом с ним. В игре кнопка **New Game** запускает кампанию. Управление: **WASD** или **стрелки**, **Shift** для ускорения, **Пробел** для щита и **Esc** для паузы.
+
+Для сборки под Windows x64 нужны CMake и Visual Studio 2022 с компонентами C++. Из корня проекта выполните:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+Готовая игра находится в `build/Release/Snake-Overdrive.exe`. На Windows без установленного рантайма Visual C++ используйте готовый комплект или разместите DLL рантайма рядом с exe.
+
+Исходники лежат в `src/`:
+
+| Файл | Цель CMake | Назначение |
+| --- | --- | --- |
+| `main_full_game.cpp` | `snake_full_game` | Полная версия игры |
+| `snake_ui_member1.cpp` | `snake_ui` | Демонстрация интерфейса |
+| `snake_player_member2.cpp` | `snake_player` | Демонстрация логики змейки |
+| `snake_world_member3.cpp` | `snake_world` | Демонстрация игрового мира |
+
+У каждой демонстрации своя точка входа. Полная игра собирается из `main_full_game.cpp`, а демонстрации можно запускать отдельно.
+
 # Техническое задание — «Cyber Snake: Evolution»
 
 ## Основная информация
