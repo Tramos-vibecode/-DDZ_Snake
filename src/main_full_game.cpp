@@ -614,14 +614,16 @@ public:
             takeDamage(2);
         }
 
-        for (size_t i = 0; i < body.size() - 1; ++i) {
+        const int distToFood = std::abs(head.x - world.foodPos.x) + std::abs(head.y - world.foodPos.y);
+        const bool ate = (head == world.foodPos) || (magnetActive && distToFood <= 1);
+        // The last cell is free only when the tail moves away on this step.
+        const bool tailMoves = pendingGrowth == 0 && !ate;
+        const auto cellsToCheck = body.size() - (tailMoves ? 1 : 0);
+        for (size_t i = 0; i < cellsToCheck; ++i) {
             if (head == body[i]) { takeDamage(1); break; }
         }
 
         body.push_front(head);
-
-        int distToFood = std::abs(head.x - world.foodPos.x) + std::abs(head.y - world.foodPos.y);
-        bool ate = (head == world.foodPos) || (magnetActive && distToFood <= 1);
 
         if (ate) {
             score += 25 * scoreMultiplier;
