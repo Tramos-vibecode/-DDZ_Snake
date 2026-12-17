@@ -9,6 +9,7 @@
 #include <iostream>
 #include <vector>
 #include <deque>
+#include <optional>
 #include <string>
 #include <functional>
 #include <sstream>
@@ -298,7 +299,7 @@ public:
     int foodRemaining = 5;
     int bossesDefeated = 0;
 
-    GridPos foodPos = { 10, 10 };
+    std::optional<GridPos> foodPos;
     std::vector<GridPos> staticWalls;
     std::vector<Enemy> enemies;
     std::vector<Projectile> projectiles;
@@ -319,27 +320,36 @@ public:
 
         int wallCount = currentWave + 2;
         for (int i = 0; i < wallCount; ++i) {
-            GridPos cand = randomFreeCell(snakeBody);
-            staticWalls.push_back(cand);
+            auto cell = randomFreeCell(snakeBody);
+            if (!cell) break;
+            staticWalls.push_back(*cell);
         }
 
         int fastCount = 1 + currentWave / 3;
         int shooterCount = currentWave / 3;
         int heavyCount = currentWave / 4;
 
-        for (int i = 0; i < fastCount; ++i)
-            enemies.emplace_back(EnemyType::Fast, randomFreeCell(snakeBody));
-        for (int i = 0; i < shooterCount; ++i)
-            enemies.emplace_back(EnemyType::Shooter, randomFreeCell(snakeBody));
+        for (int i = 0; i < fastCount; ++i) {
+            auto cell = randomFreeCell(snakeBody);
+            if (!cell) break;
+            enemies.emplace_back(EnemyType::Fast, *cell);
+        }
+        for (int i = 0; i < shooterCount; ++i) {
+            auto cell = randomFreeCell(snakeBody);
+            if (!cell) break;
+            enemies.emplace_back(EnemyType::Shooter, *cell);
+        }
         for (int i = 0; i < heavyCount; ++i)
             spawnHeavyEnemy(snakeBody);
 
         spawnFood(snakeBody);
     }
 
-    bool canSpawnAt(GridPos cell, const std::deque<GridPos>& snakeBody) const {
-        GridPos head = snakeBody.empty() ? GridPos{ GRID_COLS / 2, GRID_ROWS / 2 } : snakeBody.front();
-        if (std::abs(cell.x - head.x) <= 3 && std::abs(cell.y - head.y) <= 3) return false;
+    bool canSpawnAt(GridPos cell, const std::deque<GridPos>& snakeBody, bool keepDistance = true) const {
+        if (keepDistance) {
+            GridPos head = snakeBody.empty() ? GridPos{ GRID_COLS / 2, GRID_ROWS / 2 } : snakeBody.front();
+            if (std::abs(cell.x - head.x) <= 3 && std::abs(cell.y - head.y) <= 3) return false;
+        }
         if (isCellBlocked(cell)) return false;
         return std::find(snakeBody.begin(), snakeBody.end(), cell) == snakeBody.end();
     }
@@ -359,12 +369,17 @@ public:
         enemies.emplace_back(EnemyType::Heavy, pos);
     }
 
-    GridPos randomFreeCell(const std::deque<GridPos>& snakeBody) const {
-        for (int tries = 0; tries < 150; ++tries) {
-            GridPos p = { 1 + std::rand() % (GRID_COLS - 3), 1 + std::rand() % (GRID_ROWS - 3) };
-            if (canSpawnAt(p, snakeBody)) return p;
+    std::optional<GridPos> randomFreeCell(const std::deque<GridPos>& snakeBody, bool keepDistance = true) const {
+        std::vector<GridPos> freeCells;
+        int margin = keepDistance ? 1 : 0;
+        for (int y = margin; y < GRID_ROWS - margin; ++y) {
+            for (int x = margin; x < GRID_COLS - margin; ++x) {
+                GridPos cell = { x, y };
+                if (canSpawnAt(cell, snakeBody, keepDistance)) freeCells.push_back(cell);
+            }
         }
-        return { 2, 2 };
+        if (freeCells.empty()) return std::nullopt;
+        return freeCells[std::rand() % freeCells.size()];
     }
 
     bool isCellBlocked(GridPos cell) const {
@@ -376,6 +391,8 @@ public:
 
     void spawnFood(const std::deque<GridPos>& snakeBody) {
         foodPos = randomFreeCell(snakeBody);
+        // Если места мало, еда может появиться и у края поля, и рядом с головой.
+        if (!foodPos) foodPos = randomFreeCell(snakeBody, false);
     }
 
     void update(float dt) {
@@ -427,13 +444,15 @@ public:
             window.draw(wall);
         }
 
-        sf::CircleShape apple(CELL_SIZE / 2.0f - 2.0f);
-        apple.setPosition(GRID_OFFSET_X + foodPos.x * CELL_SIZE + 2.0f,
-            GRID_OFFSET_Y + foodPos.y * CELL_SIZE + 2.0f);
-        apple.setFillColor(Palette::Accent);
-        apple.setOutlineThickness(2.0f);
-        apple.setOutlineColor(sf::Color::White);
-        window.draw(apple);
+        if (foodPos) {
+            sf::CircleShape apple(CELL_SIZE / 2.0f - 2.0f);
+            apple.setPosition(GRID_OFFSET_X + foodPos->x * CELL_SIZE + 2.0f,
+                GRID_OFFSET_Y + foodPos->y * CELL_SIZE + 2.0f);
+            apple.setFillColor(Palette::Accent);
+            apple.setOutlineThickness(2.0f);
+            apple.setOutlineColor(sf::Color::White);
+            window.draw(apple);
+        }
 
         for (const auto& e : enemies) e.draw(window);
         boss.draw(window);
@@ -629,8 +648,11 @@ public:
             takeDamage(2);
         }
 
-        const int distToFood = std::abs(head.x - world.foodPos.x) + std::abs(head.y - world.foodPos.y);
-        const bool ate = (head == world.foodPos) || (magnetActive && distToFood <= 1);
+        bool ate = false;
+        if (world.foodPos) {
+            const int distToFood = std::abs(head.x - world.foodPos->x) + std::abs(head.y - world.foodPos->y);
+            ate = (distToFood == 0) || (magnetActive && distToFood == 1);
+        }
         // The last cell is free only when the tail moves away on this step.
         const bool tailMoves = pendingGrowth == 0 && !ate;
         const auto cellsToCheck = body.size() - (tailMoves ? 1 : 0);
@@ -641,6 +663,7 @@ public:
         body.push_front(head);
 
         if (ate) {
+            world.foodPos.reset();
             score += 25 * scoreMultiplier;
             eatenTotal++;
             pendingGrowth++;
@@ -657,8 +680,6 @@ public:
             else if (world.foodRemaining <= 0) {
                 return true;
             }
-
-            world.spawnFood(body);
         }
 
         if (pendingGrowth > 0) {
@@ -668,6 +689,7 @@ public:
             body.pop_back();
         }
 
+        if (!world.foodPos) world.spawnFood(body);
         return false;
     }
 
