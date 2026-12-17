@@ -332,22 +332,37 @@ public:
         for (int i = 0; i < shooterCount; ++i)
             enemies.emplace_back(EnemyType::Shooter, randomFreeCell(snakeBody));
         for (int i = 0; i < heavyCount; ++i)
-            enemies.emplace_back(EnemyType::Heavy, randomFreeCell(snakeBody));
+            spawnHeavyEnemy(snakeBody);
 
         spawnFood(snakeBody);
     }
 
-    GridPos randomFreeCell(const std::deque<GridPos>& snakeBody) const {
+    bool canSpawnAt(GridPos cell, const std::deque<GridPos>& snakeBody) const {
         GridPos head = snakeBody.empty() ? GridPos{ GRID_COLS / 2, GRID_ROWS / 2 } : snakeBody.front();
+        if (std::abs(cell.x - head.x) <= 3 && std::abs(cell.y - head.y) <= 3) return false;
+        if (isCellBlocked(cell)) return false;
+        return std::find(snakeBody.begin(), snakeBody.end(), cell) == snakeBody.end();
+    }
+
+    void spawnHeavyEnemy(const std::deque<GridPos>& snakeBody) {
+        std::vector<GridPos> freeSpots;
+        for (int y = 1; y < GRID_ROWS - 2; ++y) {
+            for (int x = 1; x < GRID_COLS - 2; ++x) {
+                if (canSpawnAt({ x, y }, snakeBody) && canSpawnAt({ x + 1, y }, snakeBody) &&
+                    canSpawnAt({ x, y + 1 }, snakeBody) && canSpawnAt({ x + 1, y + 1 }, snakeBody)) {
+                    freeSpots.push_back({ x, y });
+                }
+            }
+        }
+        if (freeSpots.empty()) return;
+        GridPos pos = freeSpots[std::rand() % freeSpots.size()];
+        enemies.emplace_back(EnemyType::Heavy, pos);
+    }
+
+    GridPos randomFreeCell(const std::deque<GridPos>& snakeBody) const {
         for (int tries = 0; tries < 150; ++tries) {
             GridPos p = { 1 + std::rand() % (GRID_COLS - 3), 1 + std::rand() % (GRID_ROWS - 3) };
-            if (std::abs(p.x - head.x) <= 3 && std::abs(p.y - head.y) <= 3) continue;
-            if (isCellBlocked(p)) continue;
-            bool onSnake = false;
-            for (const auto& s : snakeBody) {
-                if (s == p) { onSnake = true; break; }
-            }
-            if (!onSnake) return p;
+            if (canSpawnAt(p, snakeBody)) return p;
         }
         return { 2, 2 };
     }
