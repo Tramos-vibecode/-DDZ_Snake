@@ -6,6 +6,7 @@
  */
 
 #include <SFML/Graphics.hpp>
+#include <SFML/Audio.hpp>
 #include <iostream>
 #include <vector>
 #include <deque>
@@ -801,8 +802,8 @@ public:
     }
 
     void handleEvent(const sf::Event& event, const sf::RenderWindow& window) {
-        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
         if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+            sf::Vector2f mousePos = window.mapPixelToCoords({event.mouseButton.x, event.mouseButton.y});
             if (getKnobBounds().contains(mousePos) || track.getGlobalBounds().contains(mousePos)) {
                 dragging = true;
                 updateValue(mousePos.x);
@@ -812,7 +813,10 @@ public:
             dragging = false;
         }
         else if (event.type == sf::Event::MouseMoved && dragging) {
-            updateValue(mousePos.x);
+            updateValue(window.mapPixelToCoords({event.mouseMove.x, event.mouseMove.y}).x);
+        }
+        else if (event.type == sf::Event::LostFocus) {
+            dragging = false;
         }
     }
 
@@ -913,6 +917,74 @@ public:
     }
 };
 
+class GameAudio {
+    static constexpr int sampleRate = 24000;
+    sf::SoundBuffer musicBuffer, pickupBuffer, damageBuffer, shieldBuffer;
+    sf::Sound music, effect;
+
+    // У каждой ноты плавное начало и затухание, чтобы не было щелчков.
+    static void addNote(std::vector<sf::Int16>& samples, float start, float duration,
+                        float frequency, int volume) {
+        int first = static_cast<int>(start * sampleRate);
+        int count = static_cast<int>(duration * sampleRate);
+        for (int i = 0; i < count && first + i < samples.size(); ++i) {
+            float t = static_cast<float>(i) / sampleRate;
+            float fade = std::min(t / 0.008f, 1.0f) * (1.0f - t / duration);
+            float angle = 6.2831853f * frequency * t;
+            float tone = std::sin(angle) + 0.16f * std::sin(2.0f * angle);
+            samples[first + i] += static_cast<sf::Int16>(volume * fade * tone);
+        }
+    }
+
+    static void makeEffect(sf::SoundBuffer& buffer, float first, float second) {
+        std::vector<sf::Int16> samples(sampleRate / 4);
+        addNote(samples, 0.0f, 0.11f, first, 8500);
+        addNote(samples, 0.075f, 0.175f, second, 7500);
+        buffer.loadFromSamples(samples.data(), samples.size(), 1, sampleRate);
+    }
+
+public:
+    GameAudio() {
+        // Восемь тактов по две секунды. Ноль обозначает паузу в мелодии.
+        const int bass[] = {110, 87, 131, 98, 110, 87, 73, 82};
+        const int melody[][8] = {
+            {440,   0, 659, 784,   0, 659, 523,   0},
+            {349, 440,   0, 523, 659,   0, 523,   0},
+            {392,   0, 523, 659,   0, 784, 659, 523},
+            {494,   0, 392,   0, 587,   0, 494, 392},
+            {440, 523, 659,   0, 880,   0, 784, 659},
+            {698,   0, 659, 523,   0, 440, 523,   0},
+            {587,   0, 440, 349,   0, 440, 587, 659},
+            {494,   0, 415, 494, 659,   0, 494,   0}
+        };
+        std::vector<sf::Int16> samples(16 * sampleRate);
+        for (int bar = 0; bar < 8; ++bar) {
+            for (int step = 0; step < 8; ++step) {
+                float start = bar * 2.0f + step * 0.25f;
+                if (step % 2 == 0) addNote(samples, start, 0.48f, bass[bar], 4400);
+                if (melody[bar][step] != 0)
+                    addNote(samples, start, 0.4f, melody[bar][step], 2400);
+            }
+        }
+        musicBuffer.loadFromSamples(samples.data(), samples.size(), 1, sampleRate);
+        music.setBuffer(musicBuffer);
+        music.setLoop(true);
+        makeEffect(pickupBuffer, 660, 990);
+        makeEffect(damageBuffer, 185, 92);
+        makeEffect(shieldBuffer, 392, 784);
+    }
+
+    void setVolumes(float musicLevel, float effectLevel) {
+        music.setVolume(musicLevel * 100.0f);
+        effect.setVolume(effectLevel * 100.0f);
+    }
+
+    void startMusic() { music.play(); }
+    void pickup() { effect.setBuffer(pickupBuffer); effect.play(); }
+    void damage() { effect.setBuffer(damageBuffer); effect.play(); }
+    void shield() { effect.setBuffer(shieldBuffer); effect.play(); }
+};
+
 class SnakeGameApp {
 private:
     sf::RenderWindow& window;
@@ -926,6 +998,7 @@ private:
 
     Slider musicSlider;
     Slider sfxSlider;
+    GameAudio audio;
     bool gridEnabled = true;
 
     std::vector<Button> mainMenuButtons;
@@ -1005,11 +1078,13 @@ public:
         gridEnabled = !gridEnabled;
         toggleGridBtn.label = std::string("Grid: ") + (gridEnabled ? "ON" : "OFF");
             }),
-        backFromSettingsBtn(SCREEN_WIDTH / 2.0f - 140.0f, 480.0f, 280.0f, 50.0f, "Back", [this]() { state = previousState; }),
-        backToMenuBtn(SCREEN_WIDTH / 2.0f - 140.0f, 520.0f, 280.0f, 50.0f, "Main Menu", [this]() { state = GameState::MainMenu; })
+        backFromSettingsBtn(SCREEN_WIDTH / 2.0f - 140.0f, 480.0f, 280.0f, 50.0f, "Back (Esc)", [this]() { closeSettings(); }),
+        backToMenuBtn(SCREEN_WIDTH / 2.0f - 140.0f, 520.0f, 280.0f, 50.0f, "Main Menu (Esc)", [this]() { state = GameState::MainMenu; })
     {
         loadSystemFont();
         buildUI();
+        audio.setVolumes(musicSlider.value, sfxSlider.value);
+        audio.startMusic();
     }
 
     void startNewGame() {
@@ -1032,6 +1107,12 @@ public:
         state = GameState::Settings;
     }
 
+    void closeSettings() {
+        musicSlider.dragging = false;
+        sfxSlider.dragging = false;
+        state = previousState;
+    }
+
     void onUpgradeSelected(const std::string& bonusId) {
         player.applyUpgrade(bonusId);
         player.resetPositionForWave();
@@ -1040,26 +1121,32 @@ public:
     }
 
     void handleEvent(const sf::Event& event) {
+        if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+            if (state == GameState::Playing) state = GameState::Pause;
+            else if (state == GameState::Pause) state = GameState::Playing;
+            else if (state == GameState::Settings) closeSettings();
+            else if (state == GameState::Controls || state == GameState::About) state = GameState::MainMenu;
+            return;
+        }
+
         if (state == GameState::Playing) {
-            if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
-                state = GameState::Pause;
-                return;
-            }
+            bool hadShield = player.shieldActive;
             player.handleInput(event);
+            if (!hadShield && player.shieldActive) audio.shield();
         }
         else if (state == GameState::Pause) {
-            if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
-                state = GameState::Playing;
-                return;
-            }
             for (auto& btn : pauseButtons) if (btn.handleEvent(event, window)) break;
         }
         else if (state == GameState::MainMenu) {
             for (auto& btn : mainMenuButtons) if (btn.handleEvent(event, window)) break;
         }
         else if (state == GameState::Settings) {
+            bool wasDraggingSfx = sfxSlider.dragging;
             musicSlider.handleEvent(event, window);
             sfxSlider.handleEvent(event, window);
+            audio.setVolumes(musicSlider.value, sfxSlider.value);
+            if (wasDraggingSfx && event.type == sf::Event::MouseButtonReleased &&
+                event.mouseButton.button == sf::Mouse::Left) audio.pickup();
             toggleGridBtn.handleEvent(event, window);
             backFromSettingsBtn.handleEvent(event, window);
         }
@@ -1077,8 +1164,12 @@ public:
     void update(float dt) {
         if (state != GameState::Playing) return;
 
+        int livesBefore = player.lives;
+        int eatenBefore = player.eatenTotal;
         world.update(dt);
         bool waveCleared = player.update(dt, world);
+        if (player.lives < livesBefore) audio.damage();
+        else if (player.eatenTotal > eatenBefore) audio.pickup();
 
         if (player.lives <= 0) {
             victory = false;
