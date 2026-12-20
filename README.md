@@ -2,16 +2,18 @@
 
 ## Запуск и сборка
 
-В готовом комплекте запустите `Snake-Overdrive.exe`. Библиотеки Microsoft Visual C++ из комплекта должны лежать рядом с ним. В игре кнопка **New Game** запускает кампанию. Управление: **WASD** или **стрелки**, **Shift** для ускорения, **Пробел** для щита и **Esc** для паузы.
+Для запуска на Windows x64 скачайте репозиторий через **Code → Download ZIP** и распакуйте архив. Откройте [dist/windows-x64](dist/windows-x64) и запустите **Snake-Overdrive.exe**. Оставьте все четыре DLL рядом с игрой.
 
-Для сборки под Windows x64 нужны CMake и Visual Studio 2022 с компонентами C++. Из корня проекта выполните:
+Нажмите **New Game**, чтобы начать кампанию. **WASD** или **стрелки** задают направление, **Shift** ускоряет змейку, **Пробел** включает щит, **Esc** ставит игру на паузу.
+
+Для сборки из исходников нужны CMake и Visual Studio 2022 с компонентами C++. Выполните обе команды в Developer PowerShell из корня проекта.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-Готовая игра находится в `build/Release/Snake-Overdrive.exe`. На Windows без установленного рантайма Visual C++ используйте готовый комплект или разместите DLL рантайма рядом с exe.
+CMake создаст `build/Release/Snake-Overdrive.exe` и скопирует туда `openal32.dll`. Для переноса на другой компьютер возьмите также `msvcp140.dll`, `vcruntime140.dll` и `vcruntime140_1.dll` из `dist/windows-x64`.
 
 Исходники лежат в `src/`:
 
