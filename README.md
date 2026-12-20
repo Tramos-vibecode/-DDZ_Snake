@@ -2,7 +2,11 @@
 
 ## Запуск и сборка
 
-Для запуска на Windows x64 скачайте репозиторий через **Code → Download ZIP** и распакуйте архив. Откройте [dist/windows-x64](dist/windows-x64) и запустите **Snake-Overdrive.exe**. Оставьте все четыре DLL рядом с игрой.
+**[Скачать Snake-Overdrive.exe для Windows x64](https://github.com/Tramos-vibecode/-DDZ_Snake/raw/refs/heads/main/dist/Snake-Overdrive.exe)**
+
+Запустите скачанный файл двойным щелчком. Игра сама распакует библиотеки во временную папку и удалит её после выхода. Отдельно устанавливать SFML и Visual Studio не нужно.
+
+Версия с отдельными DLL и тексты лицензий остаются в [dist/windows-x64](dist/windows-x64). Для запуска этой версии сохраните всю папку.
 
 Нажмите **New Game**, чтобы начать кампанию. **WASD** или **стрелки** задают направление, **Shift** ускоряет змейку, **Пробел** включает щит, **Esc** ставит игру на паузу.
 
@@ -13,7 +17,12 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-CMake создаст `build/Release/Snake-Overdrive.exe` и скопирует туда `openal32.dll`. Для переноса на другой компьютер возьмите также `msvcp140.dll`, `vcruntime140.dll` и `vcruntime140_1.dll` из `dist/windows-x64`.
+CMake создаст `build/Release/Snake-Overdrive.exe` и скопирует туда `openal32.dll`. Чтобы обновить однофайловую версию в `dist/Snake-Overdrive.exe`, выполните из корня проекта две команды. Они обновят файлы в `dist` и упакуют игру с помощью Windows IExpress.
+
+```powershell
+Copy-Item -LiteralPath .\build\Release\Snake-Overdrive.exe, .\build\Release\openal32.dll -Destination .\dist\windows-x64
+Start-Process -FilePath iexpress.exe -ArgumentList '/N', '/Q', 'packaging\windows.sed' -WorkingDirectory $PWD -WindowStyle Hidden -Wait
+```
 
 Исходники лежат в `src/`:
 
